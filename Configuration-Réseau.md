@@ -1,5 +1,8 @@
 # **Configuration de l'équipement réseau**
 
+## Shéma réseau logique :  
+
+<img width="947" height="693" alt="image" src="https://github.com/user-attachments/assets/d9aff439-48a5-4185-8432-239b4e5730ab" />
 
 ## **RT-01 :**
 ```
