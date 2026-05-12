@@ -185,3 +185,103 @@ line vty 0 4
 line vty 5 15
  login
 ```
+
+# Configuration SW-01
+
+ Informations générales
+
+| Paramètre | Valeur |
+|-----------|--------|
+| Hostname | SW-01 |
+| Domain name | formation.lab |
+| Rôle | Switch L2 d'accès |
+| Spanning Tree | Rapid-PVST |
+| IP de management | 10.1.20.253/24 (Vlan20) |
+| Gateway | 10.1.20.254 |
+
+ VLANs autorisés
+
+| VLAN | Nom |
+|------|-----|
+| 10 | R&D |
+| 20 | IT |
+| 30 | PROD |
+| 40 | GUEST |
+
+ Spanning Tree
+
+```cisco
+spanning-tree mode rapid-pvst
+spanning-tree extend system-id
+```
+
+ LACP (Port-channel 1)
+
+Interfaces membres : F0/1, F0/2 — mode active — trunk
+
+```cisco
+interface Port-channel1
+ switchport trunk allowed vlan 10,20,30,40
+ switchport mode trunk
+!
+interface FastEthernet0/1
+ switchport trunk allowed vlan 10,20,30,40
+ switchport mode trunk
+ channel-protocol lacp
+ channel-group 1 mode active
+!
+interface FastEthernet0/2
+ switchport trunk allowed vlan 10,20,30,40
+ switchport mode trunk
+ channel-protocol lacp
+ channel-group 1 mode active
+```
+
+ Interfaces physiques
+
+| Interface | Type | Description |
+|-----------|------|-------------|
+| F0/1, F0/2 | Trunk LACP | Agrégation vers CSW-01 |
+| F0/11 | Trunk | Lien trunk |
+| G0/1 | Trunk | Trunk link |
+
+```cisco
+interface FastEthernet0/11
+ switchport mode trunk
+!
+interface GigabitEthernet0/1
+ description trunk link
+ switchport mode trunk
+```
+
+ Interfaces SVI
+
+| SVI | IP | État |
+|-----|-----|------|
+| Vlan1 | - | shutdown |
+| Vlan10 | - | up |
+| Vlan20 | 10.1.20.253/24 | up (management) |
+| Vlan30 | - | up |
+| Vlan40 | - | up |
+
+```cisco
+interface Vlan20
+ ip address 10.1.20.253 255.255.255.0
+!
+ip default-gateway 10.1.20.254
+```
+
+Sécurité
+
+Accès SSH restreint au bastion `10.1.20.13`.
+
+```cisco
+access-list 1 permit 10.1.20.13
+!
+line vty 0 4
+ access-class 1 in
+ login
+ transport input ssh
+line vty 5 15
+ login
+```
