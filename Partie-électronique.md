@@ -1296,3 +1296,5 @@ Comme rappelé dans l'avertissement initial, **ce setup est un prototype de test
 
 ## ⚡Schémas électroniques
 
+<img width="1443" height="856" alt="image" src="https://github.com/user-attachments/assets/33e9f28c-82a9-41b6-b88c-f4d93a485519" />
+
