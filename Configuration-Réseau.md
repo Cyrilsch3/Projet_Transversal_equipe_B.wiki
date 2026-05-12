@@ -55,7 +55,7 @@ no ip http server
 | Spanning Tree | Rapid-PVST |
 | Protocole de routage | OSPF area 0 |
 
-## Plan d'adressage
+ Plan d'adressage
 
 | VLAN | Nom | Subnet | Gateway |
 |------|-----|--------|---------|
