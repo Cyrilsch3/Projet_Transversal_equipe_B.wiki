@@ -619,44 +619,407 @@ class MFRC522:
 ### `app.py`
 
 ```python
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, render_template, redirect, url_for
 from datetime import datetime
+import sqlite3
 import sys
+import os
+import json
+import threading
+import paho.mqtt.client as mqtt
 
 app = Flask(__name__)
 sys.stdout.reconfigure(line_buffering=True)
 
-@app.route("/click", methods=["POST"])
-def click():
-    timestamp = datetime.now().strftime("%H:%M:%S")
-    client_ip = request.remote_addr
+# =============================
+# CONFIG MQTT
+# =============================
+
+MQTT_HOST = os.environ.get("MQTT_HOST", "localhost")
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_TOPIC_SCAN     = "rfid/scan"            # le Pico publie ici
+MQTT_TOPIC_RESPONSE = "rfid/response"        # le serveur publie ici (+/<uid>)
+MQTT_TOPIC_EVENTS   = "rfid/events"          # broadcast pour dashboards externes
+
+
+# =============================
+# BASE DE DONNEES
+# =============================
+
+DB_PATH = "/data/rfid.db"
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    conn = get_db()
+    cur = conn.cursor()
+    cur.executescript("""
+        CREATE TABLE IF NOT EXISTS persons (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
+            uid TEXT NOT NULL UNIQUE,
+            inside INTEGER NOT NULL DEFAULT 0,
+            registered INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_seen TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            uid TEXT NOT NULL,
+            name TEXT,
+            action TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        );
+    """)
+    conn.commit()
+    conn.close()
+
+init_db()
+
+
+def now_str():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+# =============================
+# LOGIQUE METIER : traiter un scan
+# =============================
+
+def process_scan(uid):
+    """
+    Traite un scan d'UID et retourne un dict de réponse.
+    Identique pour MQTT et HTTP.
+    """
+    timestamp = now_str()
+    uid = uid.upper().strip()
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM persons WHERE uid = ?", (uid,))
+    person = cur.fetchone()
+
+    # ---- Cas 1 : carte totalement inconnue ----
+    if person is None:
+        print(f"  Nouvelle carte: {uid}  ->  ATTENTE d'enregistrement")
+        cur.execute(
+            "INSERT INTO persons (name, uid, inside, registered, created_at, last_seen) VALUES (?, ?, 0, 0, ?, ?)",
+            (None, uid, timestamp, timestamp)
+        )
+        cur.execute(
+            "INSERT INTO logs (uid, name, action, timestamp) VALUES (?, ?, ?, ?)",
+            (uid, None, "NEW", timestamp)
+        )
+        conn.commit()
+        conn.close()
+        return {"status": "pending", "uid": uid}
+
+    # ---- Cas 2 : carte connue mais pas encore nommée ----
+    if not person["registered"]:
+        print(f"  Carte {uid} encore en attente")
+        cur.execute("UPDATE persons SET last_seen = ? WHERE uid = ?", (timestamp, uid))
+        cur.execute(
+            "INSERT INTO logs (uid, name, action, timestamp) VALUES (?, ?, ?, ?)",
+            (uid, None, "PENDING", timestamp)
+        )
+        conn.commit()
+        conn.close()
+        return {"status": "pending", "uid": uid}
+
+    # ---- Cas 3 : carte enregistrée : bascule entrée/sortie ----
+    new_state = 0 if person["inside"] else 1
+    action = "ENTREE" if new_state else "SORTIE"
+
+    cur.execute(
+        "UPDATE persons SET inside = ?, last_seen = ? WHERE uid = ?",
+        (new_state, timestamp, uid)
+    )
+    cur.execute(
+        "INSERT INTO logs (uid, name, action, timestamp) VALUES (?, ?, ?, ?)",
+        (uid, person["name"], action, timestamp)
+    )
+    conn.commit()
+    conn.close()
+
+    print(f"  {person['name']} ({uid}) -> {action}")
+
+    return {
+        "status": "ok",
+        "ok": bool(new_state),
+        "name": person["name"],
+        "uid": uid
+    }
+
+
+# =============================
+# CLIENT MQTT
+# =============================
+
+mqtt_client = None
+mqtt_connected = False
+
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    global mqtt_connected
+    if reason_code == 0:
+        mqtt_connected = True
+        print(f"[MQTT] Connecté à {MQTT_HOST}:{MQTT_PORT}")
+        client.subscribe(MQTT_TOPIC_SCAN, qos=1)
+        print(f"[MQTT] Abonné à '{MQTT_TOPIC_SCAN}'")
+    else:
+        mqtt_connected = False
+        print(f"[MQTT] Échec connexion: code {reason_code}")
+
+
+def on_disconnect(client, userdata, flags, reason_code, properties):
+    global mqtt_connected
+    mqtt_connected = False
+    print(f"[MQTT] Déconnecté (code {reason_code})")
+
+
+def on_message(client, userdata, msg):
+    short_time = datetime.now().strftime("%H:%M:%S")
+    print("=" * 60)
+    print(f"[{short_time}] [MQTT] {msg.topic} = {msg.payload!r}")
+
+    try:
+        data = json.loads(msg.payload.decode("utf-8"))
+    except Exception as e:
+        print(f"  ERREUR parsing JSON: {e}")
+        return
+
+    uid = data.get("uid")
+    if not uid:
+        print("  Pas d'UID dans le message")
+        return
+
+    response = process_scan(uid)
+    print(f"  Réponse: {response}")
+
+    # 1) Réponse ciblée par UID (pour le Pico émetteur)
+    response_topic = f"{MQTT_TOPIC_RESPONSE}/{response['uid']}"
+    client.publish(response_topic, json.dumps(response), qos=1)
+    print(f"  Publié sur '{response_topic}'")
+
+    # 2) Broadcast d'événement (pour autres dashboards/automatisations)
+    client.publish(MQTT_TOPIC_EVENTS, json.dumps(response), qos=0)
 
     print("=" * 60)
-    print(f"[{timestamp}] Requête reçue de {client_ip}")
-    print(f"  Headers: {dict(request.headers)}")
-    print(f"  Body brut: {request.data}")
+
+
+def start_mqtt():
+    global mqtt_client
+    mqtt_client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2,
+        client_id="pico-server-flask"
+    )
+    mqtt_client.on_connect = on_connect
+    mqtt_client.on_disconnect = on_disconnect
+    mqtt_client.on_message = on_message
+
+    # Reconnexion automatique
+    mqtt_client.reconnect_delay_set(min_delay=1, max_delay=30)
+
+    print(f"[MQTT] Connexion à {MQTT_HOST}:{MQTT_PORT} ...")
+
+    def loop():
+        while True:
+            try:
+                mqtt_client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
+                mqtt_client.loop_forever()
+            except Exception as e:
+                print(f"[MQTT] Erreur: {e}, retry dans 5s")
+                import time
+                time.sleep(5)
+
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+
+
+# =============================
+# ENDPOINT HTTP (gardé pour debug/compatibilité)
+# =============================
+
+@app.route("/rfid", methods=["POST"])
+def rfid():
+    short_time = datetime.now().strftime("%H:%M:%S")
+    print("=" * 60)
+    print(f"[{short_time}] [HTTP] Scan reçu de {request.remote_addr}")
 
     try:
         data = request.get_json(force=True, silent=False)
-        print(f"  JSON parsé: {data}")
     except Exception as e:
-        print(f"  ERREUR parsing JSON: {e}")
         return jsonify({"error": "invalid json"}), 400
 
-    click_value = data.get("click")
-    response = {"ok": click_value}
-    print(f"  Réponse envoyée: {response}")
+    uid = data.get("uid")
+    if not uid:
+        return jsonify({"error": "missing uid"}), 400
+
+    response = process_scan(uid)
+    print(f"  Réponse: {response}")
     print("=" * 60)
 
     return jsonify(response)
 
+
+# =============================
+# INTERFACE WEB
+# =============================
+
 @app.route("/", methods=["GET"])
 def home():
-    return "Serveur Pico OK. Endpoint: POST /click\n"
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("SELECT * FROM persons WHERE registered = 1 ORDER BY name COLLATE NOCASE")
+    persons = cur.fetchall()
+
+    cur.execute("SELECT * FROM persons WHERE registered = 0 ORDER BY last_seen DESC")
+    pending = cur.fetchall()
+
+    cur.execute("SELECT * FROM logs ORDER BY id DESC LIMIT 25")
+    logs = cur.fetchall()
+
+    inside_count = sum(1 for p in persons if p["inside"])
+    total_count = len(persons)
+
+    conn.close()
+
+    return render_template(
+        "index.html",
+        persons=persons,
+        pending=pending,
+        logs=logs,
+        inside_count=inside_count,
+        total_count=total_count,
+        mqtt_connected=mqtt_connected,
+        mqtt_host=MQTT_HOST,
+    )
+
+
+@app.route("/register/<int:person_id>", methods=["POST"])
+def register_person(person_id):
+    name = request.form.get("name", "").strip()
+    if not name:
+        return redirect(url_for("home"))
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM persons WHERE id = ?", (person_id,))
+    person = cur.fetchone()
+    if person:
+        cur.execute(
+            "UPDATE persons SET name = ?, registered = 1 WHERE id = ?",
+            (name, person_id)
+        )
+        cur.execute(
+            "INSERT INTO logs (uid, name, action, timestamp) VALUES (?, ?, ?, ?)",
+            (person["uid"], name, "REGISTERED", now_str())
+        )
+        conn.commit()
+        print(f"[REG] {person['uid']} -> {name}")
+    conn.close()
+    return redirect(url_for("home"))
+
+
+@app.route("/add", methods=["POST"])
+def add_person():
+    name = request.form.get("name", "").strip()
+    uid = request.form.get("uid", "").strip().upper()
+
+    if not name or not uid:
+        return redirect(url_for("home"))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "INSERT INTO persons (name, uid, inside, registered, created_at) VALUES (?, ?, 0, 1, ?)",
+            (name, uid, now_str())
+        )
+        conn.commit()
+        print(f"[ADD] {name} - {uid}")
+    except sqlite3.IntegrityError:
+        cur.execute(
+            "UPDATE persons SET name = ?, registered = 1 WHERE uid = ?",
+            (name, uid)
+        )
+        conn.commit()
+        print(f"[ADD] {uid} mis à jour avec nom {name}")
+    finally:
+        conn.close()
+
+    return redirect(url_for("home"))
+
+
+@app.route("/delete/<int:person_id>", methods=["POST"])
+def delete_person(person_id):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM persons WHERE id = ?", (person_id,))
+    conn.commit()
+    conn.close()
+    return redirect(url_for("home"))
+
+
+@app.route("/toggle/<int:person_id>", methods=["POST"])
+def toggle_person(person_id):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM persons WHERE id = ?", (person_id,))
+    person = cur.fetchone()
+    if person and person["registered"]:
+        new_state = 0 if person["inside"] else 1
+        action = "ENTREE (manuel)" if new_state else "SORTIE (manuel)"
+        cur.execute("UPDATE persons SET inside = ? WHERE id = ?", (new_state, person_id))
+        cur.execute(
+            "INSERT INTO logs (uid, name, action, timestamp) VALUES (?, ?, ?, ?)",
+            (person["uid"], person["name"], action, now_str())
+        )
+        conn.commit()
+    conn.close()
+    return redirect(url_for("home"))
+
+
+@app.route("/api/state", methods=["GET"])
+def api_state():
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("SELECT id, name, uid, inside, last_seen FROM persons WHERE registered = 1 ORDER BY name COLLATE NOCASE")
+    persons = [dict(row) for row in cur.fetchall()]
+
+    cur.execute("SELECT id, uid, last_seen FROM persons WHERE registered = 0 ORDER BY last_seen DESC")
+    pending = [dict(row) for row in cur.fetchall()]
+
+    cur.execute("SELECT id, uid, name, action, timestamp FROM logs ORDER BY id DESC LIMIT 25")
+    logs = [dict(row) for row in cur.fetchall()]
+
+    conn.close()
+    return jsonify({
+        "persons": persons,
+        "pending": pending,
+        "logs": logs,
+        "inside_count": sum(1 for p in persons if p["inside"]),
+        "total_count": len(persons),
+        "mqtt_connected": mqtt_connected,
+    })
+
+
+# =============================
+# MAIN
+# =============================
+
+start_mqtt()
 
 if __name__ == "__main__":
-    print("[SERVEUR] Démarrage sur 0.0.0.0:8080")
-    app.run(host="0.0.0.0", port=8080, debug=False)
+    print("[SERVEUR] Démarrage Flask sur 0.0.0.0:8080")
+    app.run(host="0.0.0.0", port=8080, debug=False, use_reloader=False)
+
 ```
 
 ### `requirements.txt`
@@ -683,11 +1046,30 @@ CMD ["python", "-u", "app.py"]
 
 ```yaml
 services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto
+    ports:
+      - "0.0.0.0:1883:1883"   # MQTT
+      - "0.0.0.0:9001:9001"   # WebSocket (utile pour debug avec MQTT Explorer)
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/log:/mosquitto/log
+    restart: unless-stopped
+
   pico-server:
     build: .
     container_name: pico-server
     ports:
       - "0.0.0.0:8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - MQTT_HOST=mosquitto
+      - MQTT_PORT=1883
+    depends_on:
+      - mosquitto
     restart: unless-stopped
 ```
 
