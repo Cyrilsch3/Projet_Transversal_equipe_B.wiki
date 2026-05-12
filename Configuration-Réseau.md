@@ -45,7 +45,7 @@ no ip http server
 
 # Configuration CSW-01
 
-## Informations générales
+ Informations générales
 
 | Paramètre | Valeur |
 |-----------|--------|
@@ -67,7 +67,7 @@ no ip http server
 | - | Lien rt-01 (F0/1) | 10.1.254.0/24 | 10.1.254.253 |
 | - | Lien routé F0/11 | 10.1.55.0/24 | 10.1.55.254 |
 
-## Spanning Tree
+ Spanning Tree
 
 ```cisco
 spanning-tree mode rapid-pvst
@@ -76,7 +76,7 @@ spanning-tree extend system-id
 spanning-tree vlan 10,20,30,40 priority 24576
 ```
 
-## LACP (Port-channel 1)
+ LACP (Port-channel 1)
 
 Interfaces membres : F0/3, F0/4 — mode active — trunk 802.1Q
 
@@ -98,7 +98,7 @@ interface FastEthernet0/4
  channel-group 1 mode active
 ```
 
-## Interfaces physiques
+ Interfaces physiques
 
 | Interface | Type | VLAN / IP | Description |
 |-----------|------|-----------|-------------|
@@ -127,7 +127,7 @@ interface FastEthernet0/23
  switchport mode access
 ```
 
-## Interfaces SVI
+ Interfaces SVI
 
 | SVI | IP | Helper-address |
 |-----|-----|----------------|
@@ -158,7 +158,7 @@ interface Vlan50
  ip address 10.1.50.254 255.255.255.0
 ```
 
-## Routage OSPF
+ Routage OSPF
 
 ```cisco
 router ospf 1
@@ -171,7 +171,7 @@ router ospf 1
  network 10.1.254.0 0.0.0.255 area 0
 ```
 
-## Sécurité
+ Sécurité
 
 Accès SSH restreint au bastion `10.1.20.13`.
 
