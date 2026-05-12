@@ -84,45 +84,74 @@ GP0  ── LED Sortie  ── 330Ω ── GND
 À sauvegarder en `main.py` sur le Pico pour qu'il démarre automatiquement.
 
 ```python
-from machine import Pin
+
+"""
+Pico W RFID Reader → MQTT
+Lit une carte RFID via MFRC522, publie l'UID sur MQTT,
+et reçoit la réponse pour piloter les LEDs.
+
+Topics :
+- Publish : rfid/scan         {"uid": "AABBCCDD"}
+- Subscribe : rfid/response/<UID>  {"status":"ok","ok":true/false,"name":"..."}
+                               ou {"status":"pending","uid":"..."}
+"""
+
+from machine import Pin, SPI
+from mfrc522 import MFRC522
+from umqtt.simple import MQTTClient
 import network
-import socket
 import ujson
 import time
+import ubinascii
+import machine
 
 
 # =============================
 # CONFIG WIFI  <-- À MODIFIER
 # =============================
 
-WIFI_SSID     = "TON_SSID_ICI"
-WIFI_PASSWORD = "TON_MOT_DE_PASSE_ICI"
+WIFI_SSID     = "VOTRE_SSID_WIFI"
+WIFI_PASSWORD = "VOTRE_MOT_DE_PASSE"
 
-# IP fixe du Pico W
-STATIC_IP    = "192.168.1.10"
+STATIC_IP    = "192.168.1.100"   # Adresse IP fixe désirée pour le Pico W
 SUBNET_MASK  = "255.255.255.0"
-GATEWAY      = "192.168.1.1"
-DNS_SERVER   = "192.168.1.1"
+GATEWAY      = "192.168.1.1"     # IP de votre box/routeur
+DNS_SERVER   = "192.168.1.1"     # IP de votre box/routeur ou 8.8.8.8
 
 
 # =============================
-# CONFIG SERVEUR DISTANT
+# CONFIG MQTT
 # =============================
 
-SERVER_IP   = "192.168.1.134"   # IP du Mac qui héberge le conteneur Docker
-SERVER_PORT = 8080
-SERVER_PATH = "/click"
+MQTT_BROKER   = "192.168.1.50"   # Remplacer par l'IP de votre serveur MQTT
+MQTT_PORT     = 1883
+MQTT_CLIENT_ID = b"pico-rfid-" + ubinascii.hexlify(machine.unique_id())
 
+TOPIC_SCAN     = b"rfid/scan"
+TOPIC_RESPONSE = b"rfid/response/"   # + UID
 
-# =============================
-# CONFIG GLOBALE
-# =============================
-
-DELAI_BLOCAGE = 5000  # ms entre deux appuis du même bouton
+WAIT_RESPONSE_MS = 2000   # attente max d'une réponse après scan
 
 
 # =============================
-# CONNEXION WIFI
+# CONFIG MATERIELLE
+# =============================
+
+# LEDs
+led_entree = Pin(1, Pin.OUT)   # allumée pour entrée (ok=true)
+led_sortie = Pin(0, Pin.OUT)   # allumée pour sortie (ok=false)
+
+# RFID MFRC522 (SPI0) - câblage 
+spi = SPI(0, baudrate=1_000_000, polarity=0, phase=0,
+          sck=Pin(18), mosi=Pin(19), miso=Pin(16))
+cs = Pin(17, Pin.OUT)
+rst = Pin(22, Pin.OUT)
+rst.value(0); time.sleep_ms(50); rst.value(1); time.sleep_ms(50)
+reader = MFRC522(spi, cs)
+
+
+# =============================
+# WIFI
 # =============================
 
 def connect_wifi():
@@ -140,114 +169,157 @@ def connect_wifi():
         timeout -= 1
 
     if wlan.isconnected():
-        print("[WIFI] Connecté ! Config:", wlan.ifconfig())
+        print("[WIFI] Connecté :", wlan.ifconfig())
         return True
-    else:
-        print("[WIFI] Echec de connexion")
-        return False
+    print("[WIFI] Echec")
+    return False
 
 
 # =============================
-# REQUETE HTTP
+# MQTT
 # =============================
 
-def send_click(value):
-    payload = ujson.dumps({"click": value})
-    request = (
-        "POST {path} HTTP/1.0\r\n"
-        "Host: {host}\r\n"
-        "Content-Type: application/json\r\n"
-        "Content-Length: {length}\r\n"
-        "\r\n"
-        "{body}"
-    ).format(path=SERVER_PATH, host=SERVER_IP, length=len(payload), body=payload)
+# État partagé entre on_message et la boucle
+last_response = {"uid": None, "data": None}
 
+def on_mqtt_message(topic, msg):
+    """Callback appelée à chaque message MQTT reçu."""
+    print("[MQTT] Reçu sur", topic, ":", msg)
     try:
-        addr = socket.getaddrinfo(SERVER_IP, SERVER_PORT)[0][-1]
-        s = socket.socket()
-        s.settimeout(5)
-        s.connect(addr)
-        s.send(request.encode())
-
-        response = b""
-        while True:
-            chunk = s.recv(512)
-            if not chunk:
-                break
-            response += chunk
-        s.close()
-
-        body = response.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in response else response
-        print("[HTTP] Réponse brute:", body)
-        return ujson.loads(body)
+        data = ujson.loads(msg)
+        # On vérifie que le topic correspond à une réponse
+        if topic.startswith(TOPIC_RESPONSE):
+            uid_in_topic = topic[len(TOPIC_RESPONSE):].decode()
+            last_response["uid"] = uid_in_topic
+            last_response["data"] = data
     except Exception as e:
-        print("[HTTP] Erreur:", e)
-        return None
+        print("[MQTT] Erreur parsing :", e)
+
+
+def connect_mqtt():
+    print("[MQTT] Connexion à", MQTT_BROKER, ":", MQTT_PORT)
+    client = MQTTClient(
+        client_id=MQTT_CLIENT_ID,
+        server=MQTT_BROKER,
+        port=MQTT_PORT,
+        keepalive=60
+    )
+    client.set_callback(on_mqtt_message)
+    client.connect()
+    print("[MQTT] Connecté")
+    return client
+
+
+def publish_scan(client, uid):
+    """Publie l'UID et s'abonne au topic de réponse pour cet UID."""
+    response_topic = TOPIC_RESPONSE + uid.encode()
+
+    # On s'abonne au topic de réponse spécifique
+    client.subscribe(response_topic)
+    print("[MQTT] Abonné à", response_topic)
+
+    # On reset l'état avant publication
+    last_response["uid"] = None
+    last_response["data"] = None
+
+    # Publication du scan
+    payload = ujson.dumps({"uid": uid})
+    client.publish(TOPIC_SCAN, payload, qos=1)
+    print("[MQTT] Publié sur", TOPIC_SCAN, ":", payload)
+
+    # Attente active de la réponse (max WAIT_RESPONSE_MS)
+    start = time.ticks_ms()
+    while time.ticks_diff(time.ticks_ms(), start) < WAIT_RESPONSE_MS:
+        client.check_msg()  # non-bloquant
+        if last_response["data"] is not None and last_response["uid"] == uid:
+            response = last_response["data"]
+            client.unsubscribe(response_topic)
+            return response
+        time.sleep_ms(20)
+
+    # Timeout
+    client.unsubscribe(response_topic)
+    print("[MQTT] Pas de réponse dans le délai")
+    return None
 
 
 # =============================
-# CLASSE SYSTEME PORTE
+# LED
 # =============================
 
-class SystemePorte:
-    def __init__(self, pin_bouton, pin_led, nom, valeur_retour):
-        self.nom = nom
-        self.valeur_retour = valeur_retour
-        self.bouton = Pin(pin_bouton, Pin.IN, Pin.PULL_UP)
-        self.led = Pin(pin_led, Pin.OUT)
-        self.dernier_succes = 0
-
-    def detect_click(self):
-        if self.bouton.value() == 0:
-            maintenant = time.ticks_ms()
-            temps_ecoule = time.ticks_diff(maintenant, self.dernier_succes)
-
-            if temps_ecoule < DELAI_BLOCAGE:
-                secondes_restantes = (DELAI_BLOCAGE - temps_ecoule) // 1000
-                print("Bouton [{}] bloqué. Attendez encore {}s.".format(
-                    self.nom, secondes_restantes + 1))
-                while self.bouton.value() == 0:
-                    pass
-                return None
-
-            print("Bouton [{}] pressé !".format(self.nom))
-            time.sleep_ms(20)
-            while self.bouton.value() == 0:
-                pass
-
-            self.dernier_succes = time.ticks_ms()
-            return self.valeur_retour
-        return None
-
-    def clignoter(self):
-        self.led.on()
-        time.sleep(0.3)
-        self.led.off()
-
-
-# =============================
-# ACTION LED
-# =============================
-
-def handle_response(porte, response):
+def handle_response(response):
     if response is None:
-        print("[LED] Pas de réponse du serveur")
+        # Pas de réponse : flash rapide des 2 LEDs
+        for _ in range(2):
+            led_entree.on(); led_sortie.on()
+            time.sleep_ms(80)
+            led_entree.off(); led_sortie.off()
+            time.sleep_ms(80)
         return
 
-    ok = response.get("ok")
-    if ok == porte.valeur_retour:
-        print("[LED] Serveur OK pour [{}] (ok={})".format(porte.nom, ok))
-        porte.clignoter()
+    status = response.get("status")
+
+    # Carte nouvelle ou en attente d'enregistrement
+    if status == "pending":
+        print("[LED] Carte en attente d'enregistrement")
+        # Clignotement orange (les 2 LEDs alternées)
+        for _ in range(3):
+            led_entree.on(); led_sortie.off()
+            time.sleep_ms(150)
+            led_entree.off(); led_sortie.on()
+            time.sleep_ms(150)
+        led_sortie.off()
+        return
+
+    # Carte connue
+    if status == "ok":
+        name = response.get("name", "?")
+        if response.get("ok") is True:
+            print("[LED] ENTREE -", name)
+            led_entree.on()
+            time.sleep(2)
+            led_entree.off()
+        else:
+            print("[LED] SORTIE -", name)
+            led_sortie.on()
+            time.sleep(2)
+            led_sortie.off()
+        return
+
+    print("[LED] Réponse inattendue :", response)
+
+
+# =============================
+# LECTURE RFID
+# =============================
+
+def read_uid():
+    """Retourne l'UID en hex MAJUSCULE ou None."""
+    (stat, _) = reader.request(reader.REQIDL)
+    if stat != reader.OK:
+        return None
+
+    (stat, raw_uid) = reader.anticoll()
+    if stat != reader.OK or len(raw_uid) != 5:
+        return None
+
+    # Gestion UID 7 octets (cascade)
+    if raw_uid[0] == 0x88:
+        full_uid = raw_uid[1:4]
+        reader.select_tag(raw_uid)
+        reader._wreg(0x0D, 0x00)
+        ser2 = [0x95, 0x20]
+        (s2, recv2, _) = reader._tocard(0x0C, ser2)
+        if s2 == reader.OK and len(recv2) == 5:
+            full_uid += recv2[:4]
+        else:
+            full_uid = raw_uid[:4]
     else:
-        print("[LED] Réponse inattendue :", response)
+        full_uid = raw_uid[:4]
 
-
-# =============================
-# CONFIGURATION MATERIELLE
-# =============================
-
-entree = SystemePorte(pin_bouton=15, pin_led=1, nom="Entrée (Vert)", valeur_retour=1)
-sortie = SystemePorte(pin_bouton=14, pin_led=0, nom="Sortie (Rouge)", valeur_retour=-1)
+    uid_hex = "".join("{:02X}".format(b) for b in full_uid)
+    reader.stop_crypto1()
+    return uid_hex
 
 
 # =============================
@@ -257,30 +329,62 @@ sortie = SystemePorte(pin_bouton=14, pin_led=0, nom="Sortie (Rouge)", valeur_ret
 if not connect_wifi():
     print("[SYS] Pas de WiFi, arrêt.")
 else:
-    print("Système démarré ! (Délai de 5s entre chaque appui activé)")
-    compteur_total = 0
+    # Connexion MQTT avec retry
+    mqtt_client = None
+    while mqtt_client is None:
+        try:
+            mqtt_client = connect_mqtt()
+        except Exception as e:
+            print("[MQTT] Échec :", e, "- retry dans 5s")
+            time.sleep(5)
+
+    print("Système RFID prêt. Approchez une carte du lecteur.")
+
+    last_uid = None
+    last_seen = 0
+    DELAI_BLOCAGE = 3000   # ms anti-spam même carte
 
     while True:
-        res_entree = entree.detect_click()
-        if res_entree is not None:
-            response = send_click(res_entree)
-            if response is not None and response.get("ok") == entree.valeur_retour:
-                compteur_total += res_entree
-                print("Total:", compteur_total)
-            handle_response(entree, response)
+        try:
+            uid = read_uid()
 
-        res_sortie = sortie.detect_click()
-        if res_sortie is not None:
-            response = send_click(res_sortie)
-            if response is not None and response.get("ok") == sortie.valeur_retour:
-                compteur_total += res_sortie
-                print("Total:", compteur_total)
-            handle_response(sortie, response)
+            if uid is not None:
+                now = time.ticks_ms()
 
-        time.sleep_ms(10)
+                # Anti-spam : ignore si même carte trop rapide
+                if uid == last_uid and time.ticks_diff(now, last_seen) < DELAI_BLOCAGE:
+                    time.sleep_ms(100)
+                    continue
+
+                print("=" * 40)
+                print("[RFID] Carte détectée :", uid)
+                last_uid = uid
+                last_seen = now
+
+                # Publication + attente de réponse
+                response = publish_scan(mqtt_client, uid)
+                print("[MAIN] Réponse :", response)
+                handle_response(response)
+
+            # Reset last_uid si plus rien depuis 500ms
+            elif time.ticks_diff(time.ticks_ms(), last_seen) > 500:
+                last_uid = None
+
+            time.sleep_ms(50)
+
+        except OSError as e:
+            print("[MQTT] Connexion perdue :", e, "- reconnexion")
+            try:
+                mqtt_client.disconnect()
+            except:
+                pass
+            time.sleep(2)
+            try:
+                mqtt_client = connect_mqtt()
+            except Exception as e2:
+                print("[MQTT] Échec reconnexion :", e2)
+                time.sleep(5)
 ```
-
----
 
 ## 🐳 Serveur Docker (Mac) — environnement de test
 
