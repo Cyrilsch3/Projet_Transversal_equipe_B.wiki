@@ -586,3 +586,11 @@ Comme rappelé dans l'avertissement initial, **ce setup est un prototype de test
 - **Watchdog Pico** : ajouter un `wlan.isconnected()` périodique pour reconnecter automatiquement en cas de coupure Wi-Fi.
 - **Healthcheck Docker** : ajouter un `healthcheck` dans `docker-compose.yml` pour que Docker redémarre automatiquement le conteneur en cas de plantage applicatif.
 - **Hébergement stable** : migrer du Mac vers un LXC Proxmox ou un VPS pour que le service ne dépende plus d'une session utilisateur active.
+
+## 🔀Ordinogramme
+<p align="center">
+<img width="476" height="819" alt="MQTT Connection and RFID-2026-05-12-084822" src="https://github.com/user-attachments/assets/052b90de-0707-40b1-a146-f2bcee47b890" />
+</p>
+
+## ⚡Schémas électroniques
+
