@@ -1,5 +1,42 @@
 # **Configuration de l'équipement réseau**
 
+## Shéma de flux : 
+
+```mermaid
+flowchart TB
+ subgraph DMZ["DMZ"]
+        SRV["Nginx Web<br>10.1.55.10"]
+ end
+ subgraph LAN["LAN interne"]
+        HVP["Serveur HVP<br>DHCP / DNS / MQTT<br>10.1.20.10"]
+        WIFI(("Clients Wifi"))
+ end
+    INET(("🌍 Internet")) -- ① Web TCP/80 --> RT01["Internet"]
+    INET -- ② MQTT TCP/1886 --> RT01
+    RT01 -- "→ 10.1.55.10:80" --> SW["🔀 Switch L3<br>Cœur<br>10.1.254.1"]
+    RT01 -- "→ 10.1.20.10:1883" --> SW
+    SW --> SRV & HVP
+    WIFI -. ③ DHCP / DNS .-> SW
+    SW -. relais .-> HVP
+    SRV == ④ sortant ==> SW
+    HVP == ④ sortant ==> SW
+    WIFI == ④ sortant ==> SW
+    SW ==> RT01
+    RT01 == NAT overload ==> INET
+
+     SRV:::dmz
+     HVP:::lan
+     WIFI:::lan
+     INET:::internet
+     RT01:::wan
+     SW:::core
+    classDef internet fill:#ffcccc,stroke:#cc0000,stroke-width:2px,color:#000
+    classDef wan fill:#fff2cc,stroke:#d6b656,stroke-width:2px,color:#000
+    classDef dmz fill:#ffe6cc,stroke:#d79b00,stroke-width:2px,color:#000
+    classDef lan fill:#d5e8d4,stroke:#82b366,stroke-width:2px,color:#000
+    classDef core fill:#dae8fc,stroke:#6c8ebf,stroke-width:2px,color:#000
+```
+
 ## Shéma réseau logique :  
 
 <img width="947" height="693" alt="image" src="https://github.com/user-attachments/assets/d9aff439-48a5-4185-8432-239b4e5730ab" />
