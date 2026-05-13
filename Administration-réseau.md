@@ -1,8 +1,8 @@
 # Administration réseau
 
-## 1. Organisations réseaux des conteurs
+## 1. Organisations réseaux des conteneurs
 ## Sur Proxmox (PC TI-ETU-HYP-id)
-- Conteneur bh-01: 10.1.20.9
+- Conteneur ns-01: 10.1.20.9
 - Conteneur log-01: 10.1.20.12
 - Conteneur bh-01: 10.1.20.13
 - Conteneur ntp-01: 10.1.20.14
