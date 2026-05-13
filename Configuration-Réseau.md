@@ -2,7 +2,7 @@
 
 ## 📊 Shéma de flux : 
 
-<img width="1154" height="628" alt="image" src="https://github.com/user-attachments/assets/9aa10815-6498-4d57-b25e-929ac6cbb18d" />
+<img width="1171" height="622" alt="image" src="https://github.com/user-attachments/assets/93efaed5-71aa-4d65-b42d-6b549ffd100e" />
 
 ## 🔀 Shéma réseau logique :  
 
