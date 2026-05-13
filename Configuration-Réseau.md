@@ -107,6 +107,160 @@ copy running config startup config
 | - | Lien rt-01 (F0/1) | 10.1.254.0/24 | 10.1.254.253 |
 | - | Lien routé F0/11 | 10.1.55.0/24 | 10.1.55.254 |
 
+ Configuration enière : 
+
+```enable
+configure terminal
+
+! --- 1. PARAMETRES GLOBAUX ET ROUTAGE ---
+hostname CSW-01
+ip routing
+ip domain name formation.lab
+no ip http server
+no ip http secure-server
+no logging console
+
+! --- 2. GESTION DU SPANNING-TREE ---
+spanning-tree mode rapid-pvst
+spanning-tree etherchannel guard misconfig
+spanning-tree extend system-id
+spanning-tree vlan 10,20,30,40 priority 24576
+
+! --- 3. CREATION DES VLANS DANS LA BASE DE DONNEES ---
+vlan 10,20,30,40,50
+exit
+
+! --- 4. CONFIGURATION DES PORTS ROUTÉS (L3) ---
+interface FastEthernet0/1
+ description VERS_RT-01
+ no switchport
+ ip address 10.1.254.253 255.255.255.0
+ no shutdown
+exit
+
+interface FastEthernet0/11
+ description DMZ_SERVEUR_WEB
+ no switchport
+ ip address 10.1.55.254 255.255.255.0
+ ip helper-address 10.1.20.9
+ no shutdown
+exit
+
+! --- 5. AGREGATION DE LIENS (ETHERCHANNEL VERS L2) ---
+interface Port-channel1
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ no shutdown
+exit
+
+interface FastEthernet0/3
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ channel-protocol lacp
+ channel-group 1 mode active
+ no shutdown
+exit
+
+interface FastEthernet0/4
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ channel-protocol lacp
+ channel-group 1 mode active
+ no shutdown
+exit
+
+! --- 6. CONFIGURATION DES PORTS D'ACCES (L2) ---
+interface FastEthernet0/5
+ switchport access vlan 20
+ switchport mode access
+ spanning-tree portfast
+ no shutdown
+exit
+
+interface FastEthernet0/17
+ switchport access vlan 20
+ switchport mode access
+ spanning-tree portfast
+ no shutdown
+exit
+
+interface FastEthernet0/23
+ switchport access vlan 40
+ switchport mode access
+ spanning-tree portfast
+ no shutdown
+exit
+
+! --- 7. INTERFACES VIRTUELLES (SVI / PASSERELLES) ---
+interface Vlan10
+ ip address 10.1.10.254 255.255.255.0
+ ip helper-address 10.1.20.9
+ no shutdown
+exit
+
+interface Vlan20
+ ip address 10.1.20.254 255.255.255.0
+ ip helper-address 10.1.20.9
+ no shutdown
+exit
+
+interface Vlan30
+ ip address 10.1.30.254 255.255.255.0
+ ip helper-address 10.1.20.9
+ no shutdown
+exit
+
+interface Vlan40
+ ip address 10.1.40.254 255.255.255.0
+ ip helper-address 10.1.20.9
+ no shutdown
+exit
+
+interface Vlan50
+ ip address 10.1.50.254 255.255.255.0
+ no shutdown
+exit
+
+! --- 8. ROUTAGE DYNAMIQUE (OSPF) ---
+router ospf 1
+ log-adjacency-changes
+ network 10.1.10.0 0.0.0.255 area 0
+ network 10.1.20.0 0.0.0.255 area 0
+ network 10.1.30.0 0.0.0.255 area 0
+ network 10.1.40.0 0.0.0.255 area 0
+ network 10.1.55.0 0.0.0.255 area 0
+ network 10.1.254.0 0.0.0.255 area 0
+exit
+
+! --- 9. SERVICES (SYSLOG ET SECURITE) ---
+logging 10.1.20.12
+
+! Creation d'un utilisateur local pour le SSH
+username admin privilege 15 secret formation
+
+! ACL pour restreindre qui peut se connecter au switch
+access-list 1 permit 10.1.20.13
+
+line con 0
+ logging synchronous
+exit
+
+line vty 0 4
+ access-class 1 in
+ login local
+ transport input ssh
+ logging synchronous
+exit
+
+line vty 5 15
+ login local
+ transport input ssh
+exit
+
+! --- 10. FIN ET SAUVEGARDE ---
+end
+write memory
+```
  Spanning Tree
 
 ```cisco
