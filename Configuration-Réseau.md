@@ -13,82 +13,73 @@
 enable
 configure terminal
 
-! --- SERVICES SYSTEME ET DNS ---
+! --- 1. PARAMETRES GLOBAUX ---
 hostname RT-01
+no logging console
 ip cef
 no ip http server
 ip domain name formation.lab
-ip domain-lookup
 ip name-server 8.8.8.8
 ip name-server 1.1.1.1
-service password-encryption
 
-! --- ACCESS-LISTS ---
-! ACL 1: Autorise le NAT pour tout le réseau interne 10.1.0.0/16
-access-list 1 permit 10.1.0.0 0.0.255.255
-
-! ACL 10: Restriction d'accès Telnet (Management)
-access-list 10 permit 10.1.254.0 0.0.0.255
-
-! ACL PROTECT_IN: Sécurisation de l'interface WAN
+! --- 2. CREATION DES ACCESS-LISTS ---
 ip access-list extended PROTECT_IN
- permit tcp any host 10.100.0.2 eq 80
+ permit tcp any any eq www
  permit tcp any host 10.100.0.2 eq 1886
- permit tcp any any established
+ permit tcp any host 10.100.0.2 eq www
  permit icmp any any echo-reply
  permit icmp any any unreachable
- permit udp any eq domain any
+ permit tcp any any established
  permit udp any any eq domain
+ permit udp any eq domain any
 exit
 
-! --- CONFIGURATION DES INTERFACES ---
+access-list 1 permit 10.1.0.0 0.0.255.255
+access-list 10 permit 10.1.254.0 0.0.0.255
+
+! --- 3. CONFIGURATION DES INTERFACES ---
 interface FastEthernet0/0
- description WAN_STATIQUE_INFRA
  ip address 10.100.0.2 255.255.255.0
- ip nat outside
  ip access-group PROTECT_IN in
+ ip nat outside
  no shutdown
 exit
 
 interface FastEthernet0/1
- description VERS_SWITCH_L3
  ip address 10.1.254.254 255.255.255.0
  ip nat inside
  no shutdown
 exit
 
-! --- CONFIGURATION DU ROUTAGE ---
-! Route par défaut vers la passerelle de l'école
-ip route 0.0.0.0 0.0.0.0 10.100.0.254
-
-! OSPF pour le routage interne avec le Switch L3
+! --- 4. CONFIGURATION DU ROUTAGE ---
 router ospf 1
  log-adjacency-changes
  network 10.1.254.0 0.0.0.255 area 0
  default-information originate
 exit
 
-! --- CONFIGURATION DU NAT ---
-! NAT Dynamique (Overload) pour l'accès Internet des clients
-ip nat inside source list 1 interface FastEthernet0/0 overload
+ip route 0.0.0.0 0.0.0.0 10.100.0.254
 
-! NAT Statique (Port Forwarding) pour les serveurs
-! Port 80 (HTTP) -> Serveur DMZ
+! --- 5. CONFIGURATION DU NAT ---
+ip nat inside source list 1 interface FastEthernet0/0 overload
 ip nat inside source static tcp 10.1.55.10 80 interface FastEthernet0/0 80
-! Port 1886 (MQTT GRP 2) -> Serveur Services (sur port standard 1883)
 ip nat inside source static tcp 10.1.20.10 1883 interface FastEthernet0/0 1886
 
-! --- CONFIGURATION DES LIGNES ---
+! --- 6. SECURISATION DES LIGNES D'ADMINISTRATION ---
 line con 0
  logging synchronous
+exit
+
 line vty 0 4
  access-class 10 in
  login
  logging synchronous
 exit
 
+! --- 7. FIN ET SAUVEGARDE ---
 end
-write SYSTEME
+write memory
+copy running config startup config
 ```
 
 
