@@ -30,55 +30,6 @@ Limitations actuelles :
 
 ---
 
-## 🎯 Vue d'ensemble
-
-```
-┌──────────────────────┐         Wi-Fi          ┌──────────────────────┐
-│   Raspberry Pi W     │   ───── POST ────►    │   Mac (Docker)        │
-│   IP: 192.168.1.10   │                        │   IP: 192.168.1.134   │
-│                      │   ◄── {"ok": ±1} ──    │   Port: 8080          │
-│   - 2 boutons        │                        │   Flask + Docker      │
-│   - 2 LEDs           │                        │                       │
-└──────────────────────┘                        └──────────────────────┘
-```
-
-**Protocole :**
-- Bouton Entrée → POST `{"click": 1}` → serveur répond `{"ok": 1}` → LED verte clignote
-- Bouton Sortie → POST `{"click": -1}` → serveur répond `{"ok": -1}` → LED rouge clignote
-- Délai anti-spam de 5 secondes entre deux appuis du même bouton
-
----
-
-## 🔌 Câblage matériel
-
-### Boutons (PULL_UP interne)
-
-```
-GP15 ── [Bouton Entrée] ── GND
-GP14 ── [Bouton Sortie] ── GND
-```
-
-Quand `Pin.PULL_UP` est activé, la broche est à 1 par défaut et passe à 0 quand le bouton ferme le circuit vers GND. Pas besoin de résistance externe.
-
-### LEDs
-
-```
-GP1  ── LED Entrée  ── 330Ω ── GND
-GP0  ── LED Sortie  ── 330Ω ── GND
-```
-
-### Récapitulatif des pins
-
-| Élément       | GPIO | Pin physique |
-|---------------|------|--------------|
-| Bouton Entrée | GP15 | 20           |
-| Bouton Sortie | GP14 | 19           |
-| LED Entrée    | GP1  | 2            |
-| LED Sortie    | GP0  | 1            |
-| GND           | —    | 3, 8, 13, 18, 23, 28, 33, 38 |
-
----
-
 ## 💻 Code MicroPython (Pico W)
 
 À sauvegarder en `main.py` sur le Pico pour qu'il démarre automatiquement.
