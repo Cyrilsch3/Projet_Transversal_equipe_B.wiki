@@ -1,6 +1,6 @@
-# Administration réseau
+# 🛠️Administration réseau
 
-## 1. Organisations réseaux des conteneurs
+##🏗️ 1. Organisations réseaux des conteneurs
 ## Sur Proxmox (PC TI-ETU-HYP-id)
 - Conteneur ns-01: 10.1.20.9
 - Conteneur log-01: 10.1.20.12
@@ -8,7 +8,7 @@
 - Conteneur ntp-01: 10.1.20.14
 ## Sur la DMZ (PC TI-ETU-SRV-id)
 - Conteur web : 10.1.55.10 
-## 2. Description des services déployés et de leur configuration 
+## ⚙️2. Description des services déployés et de leur configuration 
 ### Sur Proxmox
 #### Conteneur ns-01 (Bind9 + Kea)
 Il s'agit du conteneur, qui gère le DHCP, ainsi que la résolution DNS.
@@ -281,7 +281,7 @@ services:
       - "80:80"
 ```
 Puis enfin nous avons stocké les fichiers du site dans un sous-dossier `site`
-## 3. Gestion de la sécurité
+## 🛡️3. Gestion de la sécurité
 ### Fail2Ban (Sur proxmox et la DMZ)  
 Utilisé pour faire face aux bots qui scannent des ports et tente de deviner les mots de passe. Tout personne essayant de se connecter se retrouve alors bannis.
 #### Procédure de configuration 
