@@ -23,3 +23,11 @@ CREATE TABLE IF NOT EXISTS Users (
     createdAt DATETIME NOT NULL,
     updatedAt DATETIME NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS `Logs` (
+    `id` INTEGER PRIMARY KEY AUTOINCREMENT,
+    `username` VARCHAR(255) NOT NULL,
+    `id_carte` VARCHAR(255) NOT NULL,
+    `action` VARCHAR(255) NOT NULL CHECK (`action` IN ('entree', 'sortie')),
+    `timestamp` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
