@@ -62,6 +62,7 @@ A l'intérieur on configure les pool pour chacun des vlans, et on connecte au DN
     },
     {
         "subnet": "10.1.40.0/24",
+        "valid-lifetime": 3600,
         "pools": [ { "pool": "10.1.40.50 - 10.1.40.200" } ],
         "option-data": [
             { "name": "routers", "data": "10.1.40.254" },
