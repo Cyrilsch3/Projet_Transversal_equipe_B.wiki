@@ -1,14 +1,14 @@
-# **Configuration de l'équipement réseau**
+# ⚙️ **Configuration de l'équipement réseau**
 
-## Shéma de flux : 
+## 📊 Shéma de flux : 
 
 <img width="1197" height="575" alt="image" src="https://github.com/user-attachments/assets/f0c62b31-6f8b-4702-a165-5dcf0357522d" />
 
-## Shéma réseau logique :  
+## 🔀 Shéma réseau logique :  
 
 <img width="890" height="662" alt="image" src="https://github.com/user-attachments/assets/c53a8dd1-ddfd-4d2b-aa8f-44324025f109" />
 
-## **RT-01 :**
+## 🌐 **RT-01 :**
 ```
 enable
 configure terminal
@@ -92,7 +92,7 @@ write SYSTEME
 ```
 
 
-# Configuration CSW-01
+# 🖧 Configuration CSW-01
 
  Informations générales
 
@@ -235,7 +235,7 @@ line vty 5 15
  login
 ```
 
-# Configuration SW-01
+# 💠 Configuration SW-01
 
  Informations générales
 
